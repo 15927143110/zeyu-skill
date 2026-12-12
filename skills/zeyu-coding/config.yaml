@@ -1,0 +1,48 @@
+# zeyu-coding 出厂默认配置
+# 唯一配置文件：<仓库根>/.vibe-coding/config.yaml（无全局配置）。
+# 轻型模式不读不写本文件；首次进入重型时走配置向导并写入。
+# 未配置项使用本文件的默认值。校验：python -X utf8 scripts/config_validate.py <path>
+
+# 档位策略：auto = 信号明确自动选、冲突才问；always_ask = 每次显式调用都问；light_only = 只做轻型
+tier_policy: auto
+
+# 重型阶段间是否停下等用户确认。off = 连续执行（推荐）；on = 每阶段确认
+stage_gate: off
+
+# 缺陷回流与重规划
+fix_rounds: 3
+replan_rounds: 2
+
+# 并行：off = 不并行；ask = 存在可并行阶段对时问一次；on = 自动并行
+parallel_stages: off
+
+# 模型：inherit = 沿用会话模型；也可填具体型号字符串
+models:
+  planner: inherit
+  reviewer: inherit
+  implementer: inherit
+  verifier: inherit
+
+# 工作区（相对仓库根）
+workspace_dir: .vibe-coding/runs
+
+# 巡检
+patrol_interval_minutes: 10   # 巡检间隔；应 <= silence_seconds/60
+silence_seconds: 600          # 心跳/转录静默阈值
+restart_context_limit: 500000 # context 超限即重启
+
+# worktree：auto = main/master 上自动建分支；always = 强制；off = 不动
+worktree: auto
+
+# 最终收尾：on = 全分支审查 + 全量测试；off = 只跑全量测试
+final_review: on
+
+# 设计级前端阶段加载的设计技能：frontend-design / oil-ui / none（二选一，不叠加）
+frontend_design: frontend-design
+
+# 流程技能供给（写作/TDD/调试/审查等）：
+# ask = 重型预检发现缺失时问一次；local = 从 skills_source 复制到项目级；native = 走 harness 原生安装；off = 直接用内置降级
+# 只装项目级，不动全局，不联网下载第三方代码
+skills_setup: ask
+# skills_setup=local 时的本地技能源目录
+skills_source: ""

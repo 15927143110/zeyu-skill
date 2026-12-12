@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "zeyu-skill",
+  "description": "ZeYu 的个人 AI coding agent 技能集合",
+  "owner": {
+    "name": "ZeYu",
+    "url": "https://gitee.com/suzeyuiliuli"
+  },
+  "plugins": [
+    {
+      "name": "zeyu-coding",
+      "description": "开发任务编排入口：显式调用后先判规模，再选轻型（直接实现）或重型（子 agent 分阶段编排：计划-审核-实施-审查-收尾，含 ledger、三套审查口径、无 git 降级、三层巡检）。面向 Claude Code 与 Codex，工具差异见 references/portability.md。",
+      "author": {
+        "name": "ZeYu"
+      },
+      "category": "development",
+      "source": "./skills/zeyu-coding"
+    }
+  ]
+}
