@@ -8,6 +8,12 @@ _temp/
 .vibe-coding/
 skills/*/.vibe-coding/
 skills/ark-imagegen/config.json
+# MoMA 技能运行时产物
+.aicc-video/
+.happywan/
+.qwen-image/
+aicc_log/
+jsc_log/
 
 # 编辑器与系统
 .vscode/

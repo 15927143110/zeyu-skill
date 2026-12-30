@@ -1,0 +1,16 @@
+{
+  "api_key": "",
+  "model": "qwen/happywan",
+  "base_url": "https://moma.cmecloud.cn",
+  "service_version": "2.8.1",
+  "defaults": {
+    "resolution": "720P",
+    "ratio": "adaptive",
+    "duration": -1,
+    "audio": true,
+    "output_format": "mp4",
+    "watermark": false,
+    "return_last_frame": false
+  },
+  "output_dir": ""
+}

@@ -1,0 +1,24 @@
+{
+  "api_key": "",
+  "model": "doubao-seedance-2.5-flash",
+  "base_url": "https://zhenze-huhehaote.cmecloud.cn",
+  "output_dir": "",
+  "request_timeout": 300,
+  "video_encrypt": false,
+  "public_key_path": "",
+  "private_key_path": "",
+  "defaults": {
+    "resolution": "720p",
+    "ratio": "adaptive",
+    "duration": 5,
+    "generate_audio": true,
+    "watermark": false,
+    "return_last_frame": false,
+    "output_format": "mp4",
+    "draft": false,
+    "task_type": "auto",
+    "priority": 0,
+    "web_search": false,
+    "input_video_seconds": 0
+  }
+}

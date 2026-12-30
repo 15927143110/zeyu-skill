@@ -8,6 +8,9 @@ ZeYu 的个人 AI coding agent 技能集合。
 |---|---|---|
 | [zeyu-coding](skills/zeyu-coding/SKILL.md) | 开发任务编排入口：显式调用后判规模，轻/重双档。重型模式含计划审查、分阶段实施、独立审查、ledger、无 git 降级、三层巡检 | 可用 |
 | [ark-imagegen](skills/ark-imagegen/SKILL.md) | 自配 Base URL 与 API Key 的火山方舟 Seedream 图片生成技能；支持 5.5、5.0 Flash、5.0 Pro 三款 Agent Plan 模型按次选择，零第三方依赖，支持文生图、参考图、透明背景与即时落盘 | 可用 |
+| [moma-aicc-video](skills/moma-aicc-video/SKILL.md) | 移动云 MoMA AICC 系列豆包 Seedance 视频生成技能（Seedance 2.5 / 2.5 Flash / 2.0）：文生视频、首帧/首尾帧图生视频、全模态参考生视频、视频编辑与延长、样片模式，支持非加密 REST 与官方 SDK 加密调用 | 可用 |
+| [moma-happywan-video](skills/moma-happywan-video/SKILL.md) | 移动云 MoMA 平台 HappyWan 视频生成技能（通义实验室）：文生视频、首帧/尾帧/首尾帧图生视频、参考生视频，可指定旁白与人声音色、动作表情、画面比例、时长和分辨率 | 可用 |
+| [moma-qwen-image](skills/moma-qwen-image/SKILL.md) | 移动云 MoMA 平台 Qwen-Image-3.0 / Qwen-Image-3.0-Pro 图片生成与编辑技能：文生图、海报/封面/插图/头像/产品图、图片编辑与多图融合，支持精确尺寸、一次 1–6 张、负向提示词、Prompt 智能改写、水印和随机种子 | 可用 |
 
 ## 支持的工具
 
@@ -27,6 +30,9 @@ ZeYu 的个人 AI coding agent 技能集合。
 /plugin marketplace add https://gitee.com/suzeyuiliuli/zeyu-skill.git
 /plugin install zeyu-coding
 /plugin install ark-imagegen
+/plugin install moma-aicc-video
+/plugin install moma-happywan-video
+/plugin install moma-qwen-image
 ```
 
 ### 任意工具：复制目录
@@ -35,6 +41,9 @@ ZeYu 的个人 AI coding agent 技能集合。
 # Claude Code
 cp -r skills/zeyu-coding ~/.claude/skills/
 cp -r skills/ark-imagegen ~/.claude/skills/
+cp -r skills/moma-aicc-video ~/.claude/skills/
+cp -r skills/moma-happywan-video ~/.claude/skills/
+cp -r skills/moma-qwen-image ~/.claude/skills/
 # Codex：复制到 Codex 的技能目录（按你的 Codex 版本约定）
 ```
 
@@ -63,6 +72,24 @@ python -X utf8 skills/ark-imagegen/scripts/ark_imagegen.py "雨夜霓虹灯下�
 
 在 Codex 中可用 `$ark-imagegen` 显式调用，例如：`使用 $ark-imagegen 和 Flash 模型生成一张透明背景的陶瓷咖啡杯产品图`。
 
+### moma-aicc-video / moma-happywan-video / moma-qwen-image
+
+三个移动云 MoMA 技能都需要先在对应的 `skills/<name>/config.json` 里填 `api_key`（其余字段已有默认值）。提交生成任务前都要先出确认单，详见各技能 `SKILL.md` 的“确认流程”。
+
+```powershell
+# AICC Seedance 视频（先 dry-run 预检，再正式提交）
+python -X utf8 skills/moma-aicc-video/scripts/aicc_video.py generate --dry-run --prompt-file .aicc-video/prompt.md
+python -X utf8 skills/moma-aicc-video/scripts/aicc_video.py generate --prompt-file .aicc-video/prompt.md --model doubao-seedance-2.5 --ratio 16:9 --duration 10
+
+# HappyWan 视频
+python -X utf8 skills/moma-happywan-video/scripts/happywan.py generate --dry-run --prompt-file .happywan/prompt.md
+
+# Qwen-Image 图片
+python -X utf8 skills/moma-qwen-image/scripts/qwen_image.py --prompt "画一只橘猫，像素风格"
+```
+
+在 Codex 中可用 `$moma-aicc-video`、`$moma-happywan-video`、`$moma-qwen-image` 显式调用，或直接描述“生成视频/生成图片”等需求，技能描述里已包含触发语。
+
 ## 测试
 
 `zeyu-coding` 的回归测试需要 Python 3.10+、pytest，配置测试另需 PyYAML：
@@ -79,11 +106,21 @@ cd skills/ark-imagegen
 python -X utf8 -m unittest discover -s scripts -p "test_*.py" -v
 ```
 
+三个 MoMA 技能的测试统一放在仓库根目录 `tests/`（skill 目录只保留纯净技能文件）：
+
+```powershell
+# 全部测试（test_aicc_video.py 的加密用例需要 cryptography）
+python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
+```
+
 结构校验：
 
 ```bash
 python -X utf8 <skill-creator-dir>/scripts/quick_validate.py skills/zeyu-coding
 python -X utf8 <skill-creator-dir>/scripts/quick_validate.py skills/ark-imagegen
+python -X utf8 <skill-creator-dir>/scripts/quick_validate.py skills/moma-aicc-video
+python -X utf8 <skill-creator-dir>/scripts/quick_validate.py skills/moma-happywan-video
+python -X utf8 <skill-creator-dir>/scripts/quick_validate.py skills/moma-qwen-image
 ```
 
 ## 评测
@@ -122,6 +159,33 @@ skills/ark-imagegen/
 └── scripts/
     ├── ark_imagegen.py
     └── test_ark_imagegen.py
+```
+
+### moma-aicc-video / moma-happywan-video / moma-qwen-image
+
+三个 MoMA 技能目录结构一致，测试统一放在仓库根目录 `tests/`：
+
+```
+skills/moma-aicc-video/
+├── SKILL.md
+├── config.json               # 默认配置，api_key 需自行填写
+├── references/prompt-guide.md
+└── scripts/aicc_video.py     # 非加密 REST 仅用标准库；加密调用需官方 SDK
+skills/moma-happywan-video/
+├── SKILL.md
+├── config.json
+├── references/prompt-guide.md
+└── scripts/happywan.py
+skills/moma-qwen-image/
+├── SKILL.md
+├── config.json
+├── references/prompt-guide.md
+└── scripts/qwen_image.py
+
+tests/
+├── test_aicc_video.py
+├── test_happywan.py
+└── test_qwen_image.py
 ```
 
 ## License

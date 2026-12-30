@@ -1,0 +1,15 @@
+{
+  "api_key": "",
+  "model": "qwen/qwen-image-3.0",
+  "base_url": "https://moma.cmecloud.cn",
+  "output_dir": "",
+  "request_timeout": 600,
+  "defaults": {
+    "size": "auto",
+    "n": 1,
+    "negative_prompt": "",
+    "prompt_extend": true,
+    "watermark": false,
+    "seed": null
+  }
+}
