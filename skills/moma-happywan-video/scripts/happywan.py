@@ -47,10 +47,22 @@ SPEECH_CJK_CHARS_PER_SECOND = 4.0
 SPEECH_ENG_WORDS_PER_SECOND = 2.5
 DIALOGUE_QUOTE_RE = re.compile(r"[：:]\s*[“\"「『]([^”\"」』]+)[”\"」』]")
 DIALOGUE_CUE_RE = re.compile(r"旁白|台词|对话|配音|人声|[说喊道][：:]")
+NON_SPEECH_LABEL_RE = re.compile(
+    r"字幕|标题|标语|招牌|标牌|横幅|文字|文案|写着|"
+    r"(?<![A-Za-z])(?:text|title|subtitle|caption|slogan)(?![A-Za-z])|"
+    r"风格|关键词|主题|构图|光线|色彩|音效|环境声|配乐|音乐|BGM|镜头|场景|主体|美学|"
+    r"全局控制|提示词|参考素材|概要|分镜|时间轴|说明|备注|参数|标签",
+    re.IGNORECASE,
+)
 TIME_SECONDS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*秒")
+SECONDS_RANGE_RE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:(秒|[sS](?![A-Za-z]))\s*)?"
+    r"(?:–|-|—|~|～|至|到)\s*"
+    r"(\d+(?:\.\d+)?)\s*(?:(秒|[sS](?![A-Za-z])))?(?![\d.])"
+)
 CLOCK_RANGE_RE = re.compile(r"(\d{1,2})[:：](\d{2})(?:\.(\d))?\s*(?:–|-|—|~|～|至|到)\s*(\d{1,2})[:：](\d{2})(?:\.(\d))?")
 SHOT_RE = re.compile(r"镜头\s*[0-9一二三四五六七八九十]+")
-REF_TOKEN_RE = re.compile(r"@(图像|图|视频|音频)\s*(\d+)")
+REF_TOKEN_RE = re.compile(r"@(图像|图片|图|视频|音频)\s*(\d+)")
 MAX_IMAGE_BYTES = 30 * 1024 * 1024
 AUDIO_MIME = {
     ".mp3": "audio/mpeg",
@@ -238,7 +250,25 @@ def count_cjk(text):
     return sum(1 for ch in text if is_cjk(ch))
 
 
+def strip_quoted_text(text):
+    for pattern in (r'""[^"]*""', r'"[^"]*"', r"“[^”]*”", r"「[^」]*」", r"『[^』]*』"):
+        text = re.sub(pattern, " ", text)
+    return text
+
+
+def extract_dialogue(prompt):
+    parts = []
+    for match in DIALOGUE_QUOTE_RE.finditer(prompt):
+        prefix = prompt[max(0, match.start() - 40):match.start()]
+        label = re.split(r"[。；;！!？?\n：:]", prefix)[-1]
+        if NON_SPEECH_LABEL_RE.search(label):
+            continue
+        parts.append(match.group(1))
+    return "".join(parts)
+
+
 def extract_timeline_max_seconds(text):
+    text = strip_quoted_text(text)
     maximum = 0.0
     for match in CLOCK_RANGE_RE.finditer(text):
         seconds = int(match.group(4)) * 60 + int(match.group(5))
@@ -246,6 +276,12 @@ def extract_timeline_max_seconds(text):
             seconds += int(match.group(6)) / 10
         if seconds > maximum:
             maximum = seconds
+    for match in SECONDS_RANGE_RE.finditer(text):
+        if not (match.group(2) or match.group(4)):
+            continue
+        value = float(match.group(3))
+        if value > maximum:
+            maximum = value
     for match in TIME_SECONDS_RE.finditer(text):
         value = float(match.group(1))
         if value > maximum:
@@ -255,7 +291,7 @@ def extract_timeline_max_seconds(text):
 
 def add_reference_warnings(prompt, image_count, ref_videos, ref_audios, warnings):
     counts = {"参考图": image_count, "参考视频": len(ref_videos), "参考音频": len(ref_audios)}
-    labels = {"图像": "参考图", "图": "参考图", "视频": "参考视频", "音频": "参考音频"}
+    labels = {"图像": "参考图", "图片": "参考图", "图": "参考图", "视频": "参考视频", "音频": "参考音频"}
     highest = {}
     zero = set()
     for match in REF_TOKEN_RE.finditer(prompt):
@@ -287,7 +323,7 @@ def has_audio_cue(prompt):
 
 
 def add_content_warnings(prompt, duration, audio_enabled, image_count, ref_videos, ref_audios, warnings):
-    # 内容与时长/参数的一致性检查：只追加 warnings，不阻断提交；台词按引号内文字估算，时间轴按“N 秒 / 0:05”写法估算
+    # 内容与时长/参数的一致性检查：只追加 warnings，不阻断提交；台词只统计冒号后引号内的对白（字幕/标题/标语等非台词标签不计入），时间轴按“N 秒 / 0-4s / 0:05”写法估算（忽略引号内文字）
     if not prompt:
         return
 
@@ -295,7 +331,7 @@ def add_content_warnings(prompt, duration, audio_enabled, image_count, ref_video
         warnings.append(message)
         log(message)
 
-    dialogue = "".join(match.group(1) for match in DIALOGUE_QUOTE_RE.finditer(prompt))
+    dialogue = extract_dialogue(prompt)
     speech_seconds = 0.0
     if dialogue:
         cjk = count_cjk(dialogue)

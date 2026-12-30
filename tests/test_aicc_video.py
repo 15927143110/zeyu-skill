@@ -770,6 +770,76 @@ class AiccVideoCliTest(unittest.TestCase):
         )
         self.assertEqual(data["warnings"], [])
 
+    def test_timeline_seconds_range_formats(self):
+        for prompt in (
+            "镜头 1（0-9s）：猫走。",
+            "镜头 1（0–9 秒）：猫走。",
+            "镜头 1（0 秒至 9 秒）：猫走。",
+            "镜头 1（0.5-9.5s）：猫走。",
+        ):
+            rc, data, _ = self.run_cli("generate", "--dry-run", "--prompt", prompt, "--duration", "5")
+            self.assertEqual(rc, 0, data)
+            self.assertTrue(
+                any("时间轴写到约" in w and "超过所选时长 5 秒" in w for w in data["warnings"]),
+                (prompt, data["warnings"]),
+            )
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", "镜头 1（0-4s）：猫走。", "--duration", "5",
+        )
+        self.assertEqual(data["warnings"], [])
+
+    def test_dialogue_estimation_ignores_non_speech_and_quoted_seconds(self):
+        # 引号内台词里的“20 秒”不是时间轴
+        prompt = "旁白：“我等了 20 秒才回来。”"
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", prompt, "--duration", "5",
+        )
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["warnings"], [])
+
+        # 字幕/标语/文字标签后的引号不算台词，也不触发关闭音频告警
+        captions = (
+            "镜头 1：画面字幕：“本店活动持续 20 秒。” "
+            "标语：“欢迎光临” 招牌写着：“老字号” 请勿吸烟。"
+        )
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", captions, "--duration", "5",
+        )
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["warnings"], [])
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", captions, "--duration", "5",
+            "--no-generate-audio",
+        )
+        self.assertEqual(data["warnings"], [])
+
+        # 真正的角色台词（含音色描述里的逗号）仍应计入台词时长
+        role_dialogue = "镜头 1（00:00–00:05）：林夏（音色清亮，语速平稳）：“" + "字" * 40 + "”"
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", role_dialogue, "--duration", "5",
+        )
+        self.assertTrue(
+            any("台词" in w and "超过所选时长 5 秒" in w for w in data["warnings"]),
+            data["warnings"],
+        )
+
+    def test_picture_reference_token_warning(self):
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", "人物参考 @图片2", "--reference-image", str(self.image),
+        )
+        self.assertEqual(rc, 0, data)
+        self.assertTrue(
+            any("@图片2" in w and "只提供了 1 个参考图" in w for w in data["warnings"]), data["warnings"]
+        )
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", "人物参考 @图片1", "--reference-image", str(self.image),
+        )
+        self.assertEqual(data["warnings"], [])
+        rc, data, _ = self.run_cli(
+            "generate", "--dry-run", "--prompt", "人物参考 @图片0", "--reference-image", str(self.image),
+        )
+        self.assertTrue(any("@图片0" in w and "不能用 0" in w for w in data["warnings"]), data["warnings"])
+
     def test_reference_token_warning(self):
         rc, data, _ = self.run_cli(
             "generate", "--dry-run", "--prompt", "人物参考 @图像2", "--reference-image", str(self.image),
