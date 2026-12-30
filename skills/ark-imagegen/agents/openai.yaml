@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ark Imagegen"
+  short_description: "使用自备模型和 API Key 调用火山方舟 Seedream 生成与编辑图片"
+  default_prompt: "使用 $ark-imagegen 和 doubao-seedream-5.0-flash 生成一张赛博朋克风格的猫咪图片。"

@@ -15,6 +15,15 @@
       },
       "category": "development",
       "source": "./skills/zeyu-coding"
+    },
+    {
+      "name": "ark-imagegen",
+      "description": "可自行配置模型、Base URL 和 API Key 的火山方舟 Seedream 图片生成技能。零第三方依赖，支持文生图、参考图、透明背景与即时保存，兼容 Agent Plan 与普通方舟端点。",
+      "author": {
+        "name": "ZeYu"
+      },
+      "category": "productivity",
+      "source": "./skills/ark-imagegen"
     }
   ]
 }
