@@ -1,6 +1,6 @@
 ---
 name: moma-aicc-video
-description: "用移动云 MoMA 平台 AICC 系列的豆包 Seedance 视频模型（Seedance 2.5 / 2.5 Flash / 2.0）生成视频——文生视频、首帧/首尾帧图生视频、全模态参考生视频（参考图/参考视频/参考音频）、视频编辑与延长、样片模式，可设分辨率、比例、时长、有声/无声；支持非加密 REST 与官方 SDK 加密调用（video_encrypt）。Use whenever the user wants to generate or create a video from text, an image, or reference media: 生成视频、做个视频、文生视频、图生视频、用这张图生成视频、首帧生视频、参考生视频、音频参考、视频编辑、延长视频、seedance、AICC、doubao-seedance、AICC-doubao-seedance、加密调用 — even if they don't name a model or API. 按输出视频 token 计费；任何新提交前都必须展示确认单并取得用户明确确认，见“确认流程”。"
+description: "用移动云 MoMA AICC 系列的豆包 Seedance 视频模型（Seedance 2.5 / 2.5 Flash / 2.0）生成或编辑视频：文生视频、首帧/首尾帧图生视频、全模态参考生视频（参考图/视频/音频）、视频编辑与延长、样片模式。用户要生成或编辑视频、用首帧/参考素材生视频、延长视频，或提到 Seedance / AICC / doubao-seedance 时使用；若明确指定其他视频服务/模型，或未配置 MoMA Key 且不确定服务，则不用。按输出视频 token 计费，提交前遵守 SKILL.md 的确认流程。"
 ---
 
 # AICC Seedance 视频生成

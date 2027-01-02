@@ -113,6 +113,8 @@ class Handler(BaseHTTPRequestHandler):
                     n = 1
             if state.mode == "single_image":
                 n = 1
+            if state.mode == "more_images":
+                n = n + 1
             urls = [
                 {"image": f"http://127.0.0.1:{self.server.server_port}/files/{i}.png"}
                 for i in range(1, n + 1)
@@ -286,6 +288,41 @@ class QwenImageCliTest(unittest.TestCase):
         })
         self.assertEqual(self.server.state.generate_calls, 0)
         self.assertEqual(data["warnings"], [])
+        self.assertEqual(data["cost_estimate"]["tier"], "2K")
+        self.assertEqual(data["cost_estimate"]["cny"], 0.18)
+        self.assertIs(data["cost_estimate"]["is_upper_bound"], True)
+
+    def test_cost_estimate_fixed_pro_and_auto(self):
+        rc, data, _ = self.run_cli(
+            "--dry-run", "--prompt", "x", "--size", "1024x1024", "--n", "2", "--image", str(self.image)
+        )
+        self.assertEqual(rc, 0, data)
+        cost = data["cost_estimate"]
+        self.assertEqual(cost["currency"], "CNY")
+        self.assertEqual(cost["tier"], "1K")
+        self.assertEqual(cost["output_unit_price"], 0.18)
+        self.assertEqual(cost["output_count"], 2)
+        self.assertEqual(cost["input_image_count"], 1)
+        self.assertEqual(cost["input_unit_price"], 0.02)
+        self.assertEqual(cost["cny"], 0.38)
+        self.assertIs(cost["is_upper_bound"], False)
+
+        rc, data, _ = self.run_cli(
+            "--dry-run", "--prompt", "x", "--model", "qwen/qwen-image-3.0-pro", "--size", "1536x1536"
+        )
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["cost_estimate"]["tier"], "2K")
+        self.assertEqual(data["cost_estimate"]["output_unit_price"], 0.5)
+        self.assertEqual(data["cost_estimate"]["cny"], 0.5)
+        self.assertIs(data["cost_estimate"]["is_upper_bound"], False)
+
+        rc, data, _ = self.run_cli(
+            "--dry-run", "--prompt", "x", "--model", "qwen/qwen-image-3.0-pro"
+        )
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["cost_estimate"]["tier"], "2K")
+        self.assertEqual(data["cost_estimate"]["cny"], 0.5)
+        self.assertIs(data["cost_estimate"]["is_upper_bound"], True)
 
     def test_dry_run_prompt_file_image_and_overrides(self):
         self.prompt_md.write_bytes("\ufeff画一只橘猫\r\n像素风格\r\n".encode("utf-8"))
@@ -359,6 +396,16 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("size", data["request"]["body"]["parameters"])
 
+    def test_config_null_values_use_builtin_defaults(self):
+        self.write_config(defaults={
+            "size": None, "n": None, "negative_prompt": None,
+            "prompt_extend": None, "watermark": None, "seed": None,
+        })
+        rc, data, _ = self.run_cli("--dry-run", "--prompt", "x")
+        self.assertEqual(rc, 0, data)
+        params = data["request"]["body"]["parameters"]
+        self.assertEqual(params, {"n": 1, "prompt_extend": True, "watermark": False})
+
     def test_validation_errors(self):
         cases = [
             (("--dry-run",), "必须提供提示词"),
@@ -379,6 +426,8 @@ class QwenImageCliTest(unittest.TestCase):
             (("--dry-run", "--prompt", "x", "--image", str(self.prompt_md)), "不支持的图片格式"),
             (("--dry-run", "--prompt", "x", "--image", "ftp://example.com/a.png"), "只支持本地路径"),
             (("--dry-run", "--prompt", "x", "--image", "file:///C:/a.png"), "只支持本地路径"),
+            (("--dry-run", "--prompt", "x", "--image", "data:image/png;base64"), "data URI"),
+            (("--dry-run", "--prompt", "x", "--image", "data:text/plain,abc"), "image/*"),
             (("--dry-run", "--prompt", "x", "--timeout", "0"), "timeout"),
             (("--dry-run", "--prompt", "x", "--timeout", "nan"), "timeout"),
             (("--dry-run", "--prompt", "x", "--output", "out.jpg"), "PNG"),
@@ -502,12 +551,33 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertIn("未识别的键", stderr)
         self.assertIn("defalts", stderr)
         self.assertIn("合法键", stderr)
+        self.assertTrue(any("defalts" in item for item in data["warnings"]))
 
         self.write_config(defaults={"n": 1, "sizee": "1024*1024"})
         rc, data, stderr = self.run_cli("--dry-run", "--prompt", "x")
         self.assertEqual(rc, 0, data)
         self.assertIn("未识别的键", stderr)
         self.assertIn("sizee", stderr)
+        self.assertTrue(any("sizee" in item for item in data["warnings"]))
+
+    def test_non_loopback_http_warns_in_json(self):
+        self.write_config(base_url="http://example.com")
+        rc, data, stderr = self.run_cli("--dry-run", "--prompt", "x")
+        self.assertEqual(rc, 0, data)
+        self.assertIn("明文", stderr)
+        self.assertTrue(any("明文" in item for item in data["warnings"]))
+        self.assertTrue(data["request"]["url"].startswith("http://example.com/"))
+
+    def test_non_loopback_http_submit_requires_explicit_flag(self):
+        self.write_config(base_url="http://example.com")
+        data = self.assert_cli_error(("--prompt", "x"), "allow-insecure-http")
+        self.assertIn("明文", data["error"])
+        self.assertEqual(self.server.state.generate_calls, 0)
+
+    def test_short_api_key_rejected_for_submit(self):
+        self.write_config(api_key="k")
+        self.assert_cli_error(("--prompt", "x"), "api_key 过短")
+        self.assertEqual(self.server.state.generate_calls, 0)
 
     def test_zero_byte_image(self):
         empty = self.dir / "empty.png"
@@ -610,6 +680,9 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertEqual(data["usage"], USAGE)
         self.assertEqual(data["input_images"], 0)
         self.assertEqual(data["warnings"], [])
+        self.assertEqual(data["cost_estimate"]["tier"], "1K")
+        self.assertEqual(data["cost_estimate"]["cny"], 0.18)
+        self.assertEqual(data["cost_estimate"]["output_count"], 1)
 
         calls = self.requests_to(GENERATE_PATH)
         self.assertEqual(len(calls), 1)
@@ -745,6 +818,38 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertEqual(len(data["image_urls"]), 2)
         self.assertEqual(len(data["saved_paths"]), 1)
         self.assertTrue(Path(data["saved_paths"][0]).is_file())
+        self.assertEqual(len(data["output_paths"]), 2)
+        self.assertEqual(data["cost_estimate"]["output_count"], 2)
+
+    def test_download_recovery_from_result_json(self):
+        self.server.state.mode = "download_fail_second"
+        outdir = self.dir / "recover"
+        data = self.assert_cli_error(("--prompt", "x", "--n", "2", "--output", str(outdir)), "HTTP 404")
+        result_file = self.dir / "failed-result.json"
+        result_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.server.state.generate_calls, 1)
+        self.assertTrue(Path(data["saved_paths"][0]).is_file())
+
+        self.server.state.reset()
+        rc, recovered, _ = self.run_cli("--from-result", str(result_file))
+        self.assertEqual(rc, 0, recovered)
+        self.assertEqual(recovered["status"], "DOWNLOADED")
+        self.assertEqual(recovered["image_count"], 2)
+        self.assertEqual(recovered["output_paths"], data["output_paths"])
+        self.assertEqual(self.server.state.generate_calls, 0)
+        self.assertEqual(self.server.state.download_calls, 2)
+        for path in recovered["output_paths"]:
+            self.assertEqual(Path(path).read_bytes(), PNG_BYTES)
+
+    def test_more_images_than_requested_warns(self):
+        self.server.state.mode = "more_images"
+        rc, data, _ = self.run_cli("--prompt", "x")
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["status"], "SUCCEEDED")
+        self.assertEqual(data["requested_count"], 1)
+        self.assertEqual(data["actual_count"], 2)
+        self.assertTrue(any("多于" in item for item in data["warnings"]))
+        self.assertEqual(data["cost_estimate"]["output_count"], 2)
 
     def test_request_id_missing_uses_timestamp_name(self):
         self.server.state.request_id = None
@@ -759,8 +864,13 @@ class QwenImageCliTest(unittest.TestCase):
         outdir = self.dir / "multi"
         rc, data, _ = self.run_cli("--prompt", "x", "--n", "2", "--output", str(outdir))
         self.assertEqual(rc, 0, data)
+        self.assertEqual(data["status"], "PARTIAL")
         self.assertEqual(data["image_count"], 1)
+        self.assertEqual(data["requested_count"], 2)
+        self.assertEqual(data["actual_count"], 1)
         self.assertEqual(data["output_paths"], [str((outdir / "qwen-image-req-123-1.png").resolve())])
+        self.assertTrue(any("少于" in item for item in data["warnings"]))
+        self.assertEqual(data["cost_estimate"]["output_count"], 1)
 
     def test_success_response_with_code_200(self):
         self.server.state.mode = "success_code_200"

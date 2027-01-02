@@ -1,6 +1,6 @@
 ---
 name: moma-happywan-video
-description: "用移动云 MoMA 平台上的 HappyWan 模型（通义实验室）生成视频——文生视频、首帧/尾帧/首尾帧图生视频、参考生视频（参考图/参考音频声纹/参考视频），可指定旁白与人声音色、动作表情、画面比例、时长和分辨率（480P/720P/1080P）。Use whenever the user wants to generate or create a video from text, an image, or reference media: 生成视频、做个视频、文生视频、图生视频、用这张图生成视频、首帧生视频、参考生视频、声纹参考、音色参考、用这段音频的声音、给视频配旁白/配音, or mentions HappyWan / HappyWan-Prime / qwen/happywan — even if they don't name a model or API. 按输出秒数收费；任何新提交前都必须展示确认单并取得用户明确确认，见“确认流程”。"
+description: "用移动云 MoMA 的 HappyWan / HappyWan-Prime 模型生成视频：文生视频、首帧/尾帧/首尾帧图生视频、参考生视频（参考图/音频声纹/参考视频），可指定旁白与人声音色。用户要生成视频、用首帧或参考素材生视频、指定声纹/音色/旁白配音，或提到 HappyWan / qwen/happywan 时使用；若明确指定其他视频服务/模型，或未配置 MoMA Key 且不确定服务，则不用。按输出秒数计费，提交前遵守 SKILL.md 的确认流程。"
 ---
 
 # HappyWan 视频生成

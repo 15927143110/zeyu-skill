@@ -52,6 +52,12 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ALLOWED_DOWNLOAD_CONTENT_TYPES = ("application/octet-stream", "binary/octet-stream")
 SUCCESS_CODES = {"", "0", "200", "success", "ok"}
 MIN_REDACT_LENGTH = 8
+OUTPUT_PRICES_CNY = {
+    "qwen/qwen-image-3.0": {"1K": 0.18, "2K": 0.18},
+    "qwen/qwen-image-3.0-pro": {"1K": 0.25, "2K": 0.5},
+}
+INPUT_IMAGE_PRICE_CNY = 0.02
+TIER_PIXEL_THRESHOLD = 2_250_000
 KNOWN_TOP_LEVEL = ("api_key", "model", "base_url", "output_dir", "request_timeout", "defaults")
 BUILTIN_DEFAULTS = {
     "size": "auto",
@@ -168,9 +174,15 @@ def validate_model(model, label="model"):
 
 
 def resolve_settings(config):
+    config_warnings = []
+
+    def warn_config(message):
+        log(message)
+        config_warnings.append(message)
+
     unknown_top = sorted(set(config) - set(KNOWN_TOP_LEVEL))
     if unknown_top:
-        log(
+        warn_config(
             f"警告：config.json 中有未识别的键：{', '.join(map(str, unknown_top))}（已忽略）；"
             f"合法键：{', '.join(KNOWN_TOP_LEVEL)}"
         )
@@ -181,13 +193,13 @@ def resolve_settings(config):
         raise QwenImageError("config.json 的 defaults 必须是 JSON 对象")
     unknown_defaults = sorted(set(configured) - set(BUILTIN_DEFAULTS))
     if unknown_defaults:
-        log(
+        warn_config(
             f"警告：config.json 的 defaults 中有未识别的键：{', '.join(map(str, unknown_defaults))}（已忽略）；"
             f"合法键：{', '.join(BUILTIN_DEFAULTS)}"
         )
     defaults = dict(BUILTIN_DEFAULTS)
     for key in BUILTIN_DEFAULTS:
-        if key in configured:
+        if key in configured and configured[key] is not None:
             defaults[key] = configured[key]
 
     base_url = config.get("base_url")
@@ -198,6 +210,11 @@ def resolve_settings(config):
     base_url = base_url.strip().rstrip("/")
     if not base_url.lower().startswith(("http://", "https://")):
         raise QwenImageError(f"config.json 的 base_url 必须以 http:// 或 https:// 开头，当前为 {base_url!r}")
+    parsed_base = urlparse(base_url)
+    host = (parsed_base.hostname or "").lower()
+    insecure_http = parsed_base.scheme.lower() == "http" and host not in ("localhost", "127.0.0.1", "::1")
+    if insecure_http:
+        warn_config("警告：base_url 使用了非本机 http://，API Key 会以明文传输；仅限本地调试，建议改用 https://（确需正式提交须显式加 --allow-insecure-http）")
 
     output_dir = config.get("output_dir", "")
     if output_dir is None:
@@ -230,6 +247,8 @@ def resolve_settings(config):
         "output_dir": output_dir.strip(),
         "request_timeout": float(timeout),
         "defaults": defaults,
+        "warnings": config_warnings,
+        "insecure_http": insecure_http,
     }
     if settings["api_key"] and settings["api_key"] not in _SECRETS:
         _SECRETS.append(settings["api_key"])
@@ -244,6 +263,10 @@ def require_api_key(settings):
     if not settings["api_key"]:
         raise QwenImageError(
             "config.json 里缺少 api_key：请在 skill 根目录的 config.json 中填写 MoMA API Key（MoMA 控制台 → API Key 管理）"
+        )
+    if len(settings["api_key"]) < MIN_REDACT_LENGTH:
+        raise QwenImageError(
+            f"config.json 的 api_key 过短（{len(settings['api_key'])} 字符，至少 {MIN_REDACT_LENGTH} 字符），请检查是否填错"
         )
 
 
@@ -375,12 +398,23 @@ def read_prompt(args, warnings):
     return text
 
 
+def validate_data_uri(value):
+    header, sep, payload = value.partition(",")
+    if not sep or not payload.strip():
+        raise QwenImageError("data URI 缺少逗号或数据部分，格式应为 data:image/png;base64,...")
+    if not header.lower().startswith("data:image/"):
+        raise QwenImageError(f"data URI 必须是 image/* 类型，当前为 {header!r}")
+    return value
+
+
 def image_to_data_uri(value):
     value = value.strip()
     if not value:
         raise QwenImageError("图片路径为空")
     lower = value.lower()
-    if lower.startswith(("http://", "https://", "data:")):
+    if lower.startswith("data:"):
+        return validate_data_uri(value)
+    if lower.startswith(("http://", "https://")):
         return value
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", value):
         raise QwenImageError(f"图片只支持本地路径、http(s) URL 或 data: URI：{value}")
@@ -425,8 +459,8 @@ def mask_body_for_display(payload):
         for item in message.get("content", []):
             url = item.get("image")
             if isinstance(url, str) and url.lower().startswith("data:"):
-                header, payload = url.split(",", 1)
-                item["image"] = f"{header},<base64 {len(payload)} 字符已省略>"
+                header, payload_text = url.split(",", 1)
+                item["image"] = f"{header},<base64 {len(payload_text)} 字符已省略>"
     return shown
 
 
@@ -504,6 +538,75 @@ def extract_image_urls(result):
             if isinstance(item, dict) and item.get("image"):
                 urls.append(str(item["image"]))
     return urls
+
+
+def _tier_from_usage(usage):
+    if not isinstance(usage, dict):
+        return None, None
+    image_type = str(usage.get("output_image_type") or "").lower()
+    if "2k" in image_type:
+        return "2K", "usage.output_image_type"
+    if "1k" in image_type:
+        return "1K", "usage.output_image_type"
+    width = usage.get("output_width") or usage.get("width")
+    height = usage.get("output_height") or usage.get("height")
+    if (
+        isinstance(width, (int, float))
+        and isinstance(height, (int, float))
+        and not isinstance(width, bool)
+        and not isinstance(height, bool)
+        and width > 0
+        and height > 0
+    ):
+        tier = "1K" if width * height <= TIER_PIXEL_THRESHOLD else "2K"
+        return tier, f"usage 输出 {int(width)}x{int(height)}"
+    return None, None
+
+
+def build_cost_estimate(model, parameters, input_image_count=0, usage=None, actual_output_count=None):
+    prices = OUTPUT_PRICES_CNY.get(model)
+    if not prices:
+        return None
+    requested_n = parameters.get("n", 1)
+    if isinstance(actual_output_count, int) and not isinstance(actual_output_count, bool) and actual_output_count >= 0:
+        output_count = actual_output_count
+    else:
+        output_count = requested_n if isinstance(requested_n, int) else 1
+    input_count = input_image_count
+    if isinstance(usage, dict):
+        usage_input = usage.get("input_image_count")
+        if isinstance(usage_input, int) and not isinstance(usage_input, bool) and usage_input >= 0:
+            input_count = usage_input
+    tier, source = _tier_from_usage(usage)
+    is_upper_bound = False
+    if tier is None:
+        size = parameters.get("size")
+        if isinstance(size, str) and "*" in size:
+            try:
+                width_s, height_s = size.split("*", 1)
+                width, height = int(width_s), int(height_s)
+            except ValueError:
+                width = height = 0
+            if width > 0 and height > 0:
+                tier = "1K" if width * height <= TIER_PIXEL_THRESHOLD else "2K"
+                source = f"请求 size={size}"
+        if tier is None:
+            tier = "2K"
+            is_upper_bound = True
+            source = "size=auto，按 2K 档上限估算，实际以 usage.output_image_type 或输出宽高为准"
+    unit = prices[tier]
+    cny = round(output_count * unit + input_count * INPUT_IMAGE_PRICE_CNY, 2)
+    return {
+        "currency": "CNY",
+        "cny": cny,
+        "tier": tier,
+        "output_unit_price": unit,
+        "output_count": output_count,
+        "input_image_count": input_count,
+        "input_unit_price": INPUT_IMAGE_PRICE_CNY,
+        "is_upper_bound": is_upper_bound,
+        "basis": f"{source}；输出 {output_count} 张，输入图 {input_count} 张",
+    }
 
 
 def parse_response(result):
@@ -761,8 +864,26 @@ def resolve_output_paths(args, output_dir, request_id, actual_count, requested_n
 def finish_success(result, model, args, payload, settings, warnings):
     urls, request_id, usage = parse_response(result)
     requested_n = payload["parameters"]["n"]
+    actual_n = len(urls)
     output_dir = default_output_dir(settings)
-    output_paths = resolve_output_paths(args, output_dir, request_id, len(urls), requested_n)
+    output_paths = resolve_output_paths(args, output_dir, request_id, actual_n, requested_n)
+    cost_estimate = build_cost_estimate(
+        model,
+        payload["parameters"],
+        len(args.image or []),
+        usage=usage,
+        actual_output_count=actual_n,
+    )
+    status = "SUCCEEDED"
+    if actual_n < requested_n:
+        status = "PARTIAL"
+        warning = f"接口实际返回 {actual_n} 张，少于请求的 n={requested_n} 张；已保存实际返回图片，费用/用量以 usage 和账单为准"
+        warnings.append(warning)
+        log(warning)
+    elif actual_n > requested_n:
+        warning = f"接口实际返回 {actual_n} 张，多于请求的 n={requested_n} 张；费用/用量以 usage 和账单为准"
+        warnings.append(warning)
+        log(warning)
     saved = []
     try:
         check_output_conflict(output_paths, args)
@@ -775,18 +896,24 @@ def finish_success(result, model, args, payload, settings, warnings):
         detail.update({
             "request_id": request_id,
             "image_urls": urls,
+            "output_paths": [str(path) for path in output_paths],
             "saved_paths": saved,
+            "cost_estimate": cost_estimate,
+            "warnings": list(warnings),
         })
         raise QwenImageError(exc.message, **detail)
     summary = {
         "ok": True,
-        "status": "SUCCEEDED",
+        "status": status,
         "model": model,
         "request_id": request_id,
-        "image_count": len(urls),
+        "image_count": actual_n,
+        "requested_count": requested_n,
+        "actual_count": actual_n,
         "output_paths": saved,
         "image_urls": urls,
         "usage": usage,
+        "cost_estimate": cost_estimate,
         "parameters": payload["parameters"],
         "input_images": len(args.image or []),
         "warnings": warnings,
@@ -797,13 +924,107 @@ def finish_success(result, model, args, payload, settings, warnings):
     return 0
 
 
+def recover_downloads(args):
+    path = Path(args.from_result).expanduser()
+    if not path.is_file():
+        raise QwenImageError(f"找不到结果文件：{path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError:
+        raise QwenImageError(f"结果文件不是 UTF-8 编码：{path}")
+    except json.JSONDecodeError as exc:
+        raise QwenImageError(f"结果文件不是合法 JSON：{path}（{exc}）")
+    except OSError as exc:
+        raise QwenImageError(f"读取结果文件失败：{path}（{exc}）")
+    if not isinstance(data, dict):
+        raise QwenImageError(f"结果文件顶层必须是 JSON 对象：{path}")
+    urls = data.get("image_urls")
+    if not isinstance(urls, list) or not urls or not all(isinstance(item, str) and item.strip() for item in urls):
+        raise QwenImageError("结果文件缺少有效的 image_urls，无法重新下载")
+    raw_paths = data.get("output_paths")
+    if (
+        not isinstance(raw_paths, list)
+        or len(raw_paths) != len(urls)
+        or not all(isinstance(item, str) and item.strip() for item in raw_paths)
+    ):
+        raise QwenImageError("结果文件缺少与 image_urls 数量一致的 output_paths，请使用本脚本新版输出的结果 JSON")
+    destinations = [Path(item).expanduser().resolve() for item in raw_paths]
+    for destination in destinations:
+        if destination.suffix.lower() != ".png":
+            raise QwenImageError(f"结果文件中的输出路径不是 .png：{destination}")
+        if destination.exists() and destination.is_dir():
+            raise QwenImageError(f"结果文件中的输出路径是目录：{destination}")
+    saved = []
+    try:
+        for url, destination in zip(urls, destinations):
+            ensure_file_output_possible(destination)
+            saved.append(str(download_file(url, destination)))
+    except QwenImageError as exc:
+        detail = dict(exc.detail)
+        detail.update({
+            "request_id": str(data.get("request_id") or ""),
+            "image_urls": urls,
+            "output_paths": [str(item) for item in destinations],
+            "saved_paths": saved,
+        })
+        if isinstance(data.get("cost_estimate"), dict):
+            detail["cost_estimate"] = data["cost_estimate"]
+        raise QwenImageError(exc.message, **detail)
+    summary = {
+        "ok": True,
+        "status": "DOWNLOADED",
+        "request_id": str(data.get("request_id") or ""),
+        "image_count": len(urls),
+        "output_paths": saved,
+        "image_urls": urls,
+        "saved_paths": saved,
+    }
+    if isinstance(data.get("cost_estimate"), dict):
+        summary["cost_estimate"] = data["cost_estimate"]
+    if isinstance(data.get("warnings"), list):
+        summary["warnings"] = data["warnings"]
+    emit(summary)
+    for item in saved:
+        log(f"图片已保存：{item}")
+    return 0
+
+
 def run(args):
+    if args.from_result is not None:
+        conflicts = []
+        for flag, value in (
+            ("--prompt", args.prompt),
+            ("--prompt-file", args.prompt_file),
+            ("--image", args.image),
+            ("--dry-run", args.dry_run),
+            ("--output", args.output),
+            ("--model", args.model),
+            ("--size", args.size),
+            ("--n", args.n),
+            ("--negative-prompt", args.negative_prompt),
+            ("--prompt-extend", args.prompt_extend),
+            ("--watermark", args.watermark),
+            ("--seed", args.seed),
+            ("--timeout", args.timeout),
+        ):
+            if value not in (None, False, []):
+                conflicts.append(flag)
+        if conflicts:
+            raise QwenImageError(
+                "--from-result 只用于重新下载已有图片，不能与这些参数同时使用：" + "、".join(conflicts)
+            )
+        return recover_downloads(args)
     settings = resolve_settings(load_config(args.config))
     model = validate_model(args.model if args.model is not None else settings["model"])
     timeout = resolve_timeout(settings, args.timeout)
+    if not args.dry_run and settings.get("insecure_http") and not args.allow_insecure_http:
+        raise QwenImageError(
+            "config.json 的 base_url 使用了非本机 http://，API Key 会以明文传输；"
+            "如确需调试请显式加 --allow-insecure-http（不推荐）"
+        )
     if not args.dry_run:
         require_api_key(settings)
-    warnings = []
+    warnings = list(settings.get("warnings", []))
     payload = build_payload(model, args, settings["defaults"], warnings)
     prevalidate_output(args, payload["parameters"], settings, dry_run=args.dry_run)
 
@@ -817,6 +1038,7 @@ def run(args):
                 "headers": create_headers(settings, mask_key=True),
                 "body": mask_body_for_display(payload),
             },
+            "cost_estimate": build_cost_estimate(model, payload["parameters"], len(args.image or [])),
             "warnings": warnings,
         })
         return 0
@@ -838,18 +1060,20 @@ def build_parser():
     parser.add_argument("--prompt", help="提示词（与 --prompt-file 二选一）")
     parser.add_argument("--prompt-file", help="提示词 Markdown 文件路径（UTF-8）")
     parser.add_argument("--image", action="append", default=[], help="参考/待编辑图片（可重复，最多 3 张）：本地路径、http(s) URL 或 data: URI")
-    parser.add_argument("--size", help="输出尺寸 宽*高，例如 1024*1024；传 auto 由模型自动选择")
+    parser.add_argument("--size", help="输出尺寸 宽*高，例如 1024x1024（shell 中建议用 x 或给 * 加引号）；传 auto 由模型自动选择")
     parser.add_argument("--n", type=int, help="生成张数 1–6（默认 1）")
     parser.add_argument("--negative-prompt", help="反向提示词（≤500 字符）")
     parser.add_argument("--prompt-extend", dest="prompt_extend", action="store_true", default=None, help="开启提示词智能改写（默认开）")
     parser.add_argument("--no-prompt-extend", dest="prompt_extend", action="store_false", help="关闭提示词智能改写")
-    parser.add_argument("--watermark", dest="watermark", action="store_true", default=None, help="添加 Qwen-Image 水印（默认关）")
+    parser.add_argument("--watermark", dest="watermark", action="store_true", default=None, help="添加可见水印（默认关，样式以平台为准）")
     parser.add_argument("--no-watermark", dest="watermark", action="store_false", help="不添加水印")
     parser.add_argument("--seed", type=int, help="随机数种子 0–2147483647")
     parser.add_argument("--model", help="qwen/qwen-image-3.0 或 qwen/qwen-image-3.0-pro（默认取 config.json）")
-    parser.add_argument("--output", help="单张为文件或已有目录（尾斜杠视为目录）；多张必须为目录；默认 <output_dir>/qwen-image-<request_id>.png")
+    parser.add_argument("--output", help="单张：.png 文件、无后缀文件名或目录；多张：目录（无后缀的新路径自动创建）；默认 <output_dir>/qwen-image-<request_id>.png")
     parser.add_argument("--timeout", type=float, help="生成请求超时秒数（默认取 config.json；图片下载固定 120 秒）")
-    parser.add_argument("--dry-run", action="store_true", help="只打印将发送的请求体，不提交")
+    parser.add_argument("--dry-run", action="store_true", help="只打印将发送的请求体与费用估算，不提交")
+    parser.add_argument("--allow-insecure-http", action="store_true", help="允许向非本机 http:// 地址提交（会明文传输 API Key，仅本地调试）")
+    parser.add_argument("--from-result", dest="from_result", help="从先前生成成功/下载失败的结果 JSON 按 output_paths 重新下载 image_urls；不调用生成接口、不收费")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="配置文件路径（默认 skill 目录的 config.json）")
     return parser
 
