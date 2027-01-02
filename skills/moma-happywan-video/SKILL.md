@@ -7,12 +7,12 @@ description: "用移动云 MoMA 的 HappyWan / HappyWan-Prime 模型生成视频
 
 通过移动云 MoMA 平台的 HappyWan 异步接口生成视频：文生视频、首帧/尾帧/首尾帧图生视频、参考生视频（参考图 / 参考音频声纹 / 参考视频，提示词里用 `@图1`、`@音频1`、`@视频1` 指代）。
 
-本文件所在目录称为 **skill 目录**（含 `scripts/happywan.py`、`config.json`、`references/prompt-guide.md`）。**所有命令都在用户的工作目录（cwd）下执行**：提示词文件（`.happywan/prompt.md`）、素材、输出和任务记录都相对 cwd；命令里的 `<skill目录>` 只用来定位脚本，默认配置也由脚本按自身位置找到，与 cwd 无关。
+本文件所在目录称为 **skill 目录**（含 `scripts/happywan.py`、`config.example.json`、`references/prompt-guide.md`）。**所有命令都在用户的工作目录（cwd）下执行**：提示词文件（`.happywan/prompt.md`）、素材、输出和任务记录都相对 cwd；命令里的 `<skill目录>` 只用来定位脚本，默认配置也由脚本按自身位置找到，与 cwd 无关。
 
 ## 前置条件
 
 - 脚本：skill 目录下的 `scripts/happywan.py`，只用 Python 3 标准库，无需安装依赖；命令里的 `python` 在 macOS/Linux 上通常是 `python3`
-- 配置：skill 目录下的 `config.json`，`api_key` 必填，其余字段已填好默认值。优先级：命令行参数 > `config.json` > 内置默认
+- 配置：首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`，`api_key` 必填，其余字段已填好默认值。优先级：命令行参数 > `config.json` > 内置默认
 - 换模型：把 `config.json` 的 `"model"` 改成 `qwen/happywan-prime`（优速版）即可
 - 需要能访问 `https://moma.cmecloud.cn` 和返回的视频下载地址；若所在 agent 的沙箱/权限规则拦了网络（例如 Codex 沙箱默认禁网），按该 agent 的方式申请联网权限后再运行，不要因此重新提交任务
 - 报错提示缺少 `api_key`，或接口返回 401/403 时，请用户把 MoMA API Key 填进 `config.json` 的 `api_key` 字段（MoMA 控制台 → API Key 管理）；不要向用户索要 key 后自己写入

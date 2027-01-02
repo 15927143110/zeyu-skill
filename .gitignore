@@ -8,6 +8,7 @@ _temp/
 .vibe-coding/
 skills/*/.vibe-coding/
 skills/ark-imagegen/config.json
+skills/moma-*/config.json
 # MoMA 技能运行时产物
 .aicc-video/
 .happywan/

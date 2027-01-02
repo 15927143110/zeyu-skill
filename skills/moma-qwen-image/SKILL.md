@@ -11,13 +11,13 @@ description: "用移动云 MoMA 的 Qwen-Image-3.0 / 3.0-Pro 生成或编辑图�
 
 本文件（SKILL.md）所在的目录称为 **skill 目录**。
 
-**所有命令都在用户的工作目录（cwd）下执行**，不是 skill 目录：提示词文件、输入图、输出图片都相对工作目录。命令里的 `<skill目录>` 换成 SKILL.md 所在目录的绝对路径，只用来定位脚本；配置默认由脚本按自身位置找到 skill 目录的 `config.json`，与 cwd 无关。
+**所有命令都在用户的工作目录（cwd）下执行**，不是 skill 目录：提示词文件、输入图、输出图片都相对工作目录。命令里的 `<skill目录>` 换成 SKILL.md 所在目录的绝对路径，只用来定位脚本；首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`；配置默认由脚本按自身位置找到该文件，与 cwd 无关。
 
 ## 前置条件
 
 - 脚本：skill 目录下的 `scripts/qwen_image.py`，只用 Python 3 标准库，无需安装依赖；命令里的 `python` 在 macOS/Linux 上通常是 `python3`
-- 配置：skill 目录下的 `config.json`，只需填 `api_key`；其余是默认值（模型、尺寸、张数、负向提示词、Prompt 改写、水印、种子、超时、输出目录），优先级：命令行参数 > `config.json` > 内置默认。config 里拼错或放错层级的键会在 stderr 警告并写入 JSON `warnings` 后忽略
-- 不要把真实 `api_key` 提交进 git（`config.json` 在仓库中）；建议本地只保留空白/占位值，或把个人配置放到未跟踪文件并用 `--config` 指定。`defaults` 中某项写 `null` 等同未设置，会使用内置默认值
+- 配置：首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`，只需填 `api_key`；其余是默认值（模型、尺寸、张数、负向提示词、Prompt 改写、水印、种子、超时、输出目录），优先级：命令行参数 > `config.json` > 内置默认。config 里拼错或放错层级的键会在 stderr 警告并写入 JSON `warnings` 后忽略
+- 不要把真实 `api_key` 提交进 git（`config.json` 已加入 `.gitignore`）；`config.example.json` 是仓库里的空白模板。`defaults` 中某项写 `null` 等同未设置，会使用内置默认值
 - 默认模型：`qwen/qwen-image-3.0`。要换 Pro 或临时用 Pro，改 `config.json` 的 `model` 或传 `--model qwen/qwen-image-3.0-pro`
 - 选型：默认用 3.0；需要密集小字、复杂版式（报纸/菜单/试卷/图中图）、网页/游戏/直播 UI 仿真、微表情/毛孔/发丝等写实细节时再选 Pro；想控成本可先出 1K 草案再决定是否 2K。3.0 并不自动保证 10px 小字可读，提示词仍需控制字数、字体和区域
 - 仅暴露 MoMA 当前已确认的参数；阿里云百炼上游的 `prompt_extend_mode`、`enable_thinking`、异步任务、`response_format=b64_json`、`consistent_edit`、`force_rgba`、蒙版/透明背景等未确认在 MoMA 支持，不要自行加进请求

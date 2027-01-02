@@ -140,7 +140,7 @@ def safe_name(value):
 def load_config(path):
     config_path = Path(path).expanduser()
     if not config_path.is_file():
-        raise HappyWanError(f"找不到配置文件：{config_path}")
+        raise HappyWanError(f"找不到配置文件：{config_path}（若尚无配置，请先复制 skill 目录下的 config.example.json 为 config.json 并填写 api_key）")
     try:
         text = config_path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
