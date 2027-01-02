@@ -7,7 +7,7 @@ description: "用移动云 MoMA AICC 系列的豆包 Seedance 视频模型（See
 
 通过移动云 MoMA 机密模型服务调用 AICC 系列的豆包 Seedance 视频模型：文生视频、首帧/首尾帧图生视频、全模态参考生视频（提示词里用 `@图像1`、`@视频1`、`@音频1` 指代）、视频编辑/延长、样片模式（仅 2.5）。
 
-本文件所在目录称为 **skill 目录**（含 `scripts/aicc_video.py`、`config.json`、`references/prompt-guide.md`）。**所有命令都在用户的工作目录（cwd）下执行**：提示词文件（`.aicc-video/prompt.md`）、素材、输出和任务记录都相对 cwd；命令里的 `<skill目录>` 只用来定位脚本，默认配置也由脚本按自身位置找到，与 cwd 无关。
+本文件所在目录称为 **skill 目录**（含 `scripts/aicc_video.py`、`config.example.json`、`references/prompt-guide.md`）。**所有命令都在用户的工作目录（cwd）下执行**：提示词文件（`.aicc-video/prompt.md`）、素材、输出和任务记录都相对 cwd；命令里的 `<skill目录>` 只用来定位脚本，默认配置也由脚本按自身位置找到，与 cwd 无关。
 
 ## 模型与选型
 
@@ -25,7 +25,7 @@ description: "用移动云 MoMA AICC 系列的豆包 Seedance 视频模型（See
 ## 前置条件
 
 - 脚本：skill 目录下的 `scripts/aicc_video.py`，**非加密模式只用 Python 3 标准库**，无需安装依赖；加密模式需要安装官方 SDK（`cryptography` 等依赖随 SDK 安装）。命令里的 `python` 在 macOS/Linux 上通常是 `python3`
-- 配置：skill 目录下的 `config.json`，**至少要填 `api_key`**，其余有默认值；优先级：命令行参数 > `config.json` > 内置默认，拼错或放错层级的键会在 stderr 警告并忽略。顶层键：`api_key`、`model`、`base_url`（默认 `https://zhenze-huhehaote.cmecloud.cn`）、`output_dir`、`request_timeout`（默认 300 秒）、`video_encrypt`（默认 false）、`public_key_path`、`private_key_path`；`defaults` 下的键见参数表的 config 列。
+- 配置：首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`，**至少填 `api_key`**，其余有默认值；优先级：命令行参数 > `config.json` > 内置默认，拼错或放错层级的键会在 stderr 警告并忽略。顶层键：`api_key`、`model`、`base_url`（默认 `https://zhenze-huhehaote.cmecloud.cn`）、`output_dir`、`request_timeout`（默认 300 秒）、`video_encrypt`（默认 false）、`public_key_path`、`private_key_path`；`defaults` 下的键见参数表的 config 列。
 - **两种调用模式**（由 `video_encrypt` 决定，`--video-encrypt` / `--no-video-encrypt` 可临时覆盖）：
   - **非加密 REST（默认）**：官方《非加密调用》（文档 100962）接口，`/api/v3/contents/generations/tasks`，认证 `Authorization: Bearer <api_key>`，只用标准库
   - **加密调用（`video_encrypt: true`）**：按移动云 MoMA 帮助中心《加密调用》（文档 102191）用移动云提供的 Python SDK `maas_seedance`（机密通道），视频加密存储、下载时用 RSA 私钥解密。**只支持 `doubao-seedance-2.0` 与 `doubao-seedance-2.5`；`doubao-seedance-2.5-flash` 不是加密模型、不支持加密调用**（要加密请改用 2.5 或 2.0，否则关闭加密走非加密 REST）。需要：

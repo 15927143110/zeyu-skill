@@ -74,7 +74,7 @@ python -X utf8 skills/ark-imagegen/scripts/ark_imagegen.py "雨夜霓虹灯下�
 
 ### moma-aicc-video / moma-happywan-video / moma-qwen-image
 
-三个移动云 MoMA 技能都需要先在对应的 `skills/<name>/config.json` 里填 `api_key`（其余字段已有默认值）。`config.json` 在仓库中，请勿把真实 `api_key` 提交进 git。费用确认规则见各技能 `SKILL.md`：两个视频技能每次提交视频任务前都要先出确认单并取得明确确认；Qwen-Image 仅在参数不明确或需要靠默认值推断时先确认，用户已明确给出模型、尺寸、张数等参数时可直接提交。
+三个移动云 MoMA 技能首次使用时，请先把对应的 `skills/<name>/config.example.json` 复制为 `skills/<name>/config.json`，再在 `config.json` 里填 `api_key`（其余字段已有默认值）。`config.json` 已加入 `.gitignore`，请勿把真实 `api_key` 提交进 git。费用确认规则见各技能 `SKILL.md`：两个视频技能每次提交视频任务前都要先出确认单并取得明确确认；Qwen-Image 仅在参数不明确或需要靠默认值推断时先确认，用户已明确给出模型、尺寸、张数等参数时可直接提交。
 
 ```powershell
 # AICC Seedance 视频（先 dry-run 预检，再正式提交）
@@ -168,17 +168,17 @@ skills/ark-imagegen/
 ```
 skills/moma-aicc-video/
 ├── SKILL.md
-├── config.json               # 默认配置，api_key 需自行填写
+├── config.example.json       # 配置模板；复制为 config.json（已 gitignore）后填写 api_key
 ├── references/prompt-guide.md
 └── scripts/aicc_video.py     # 非加密 REST 仅用标准库；加密调用需官方 SDK
 skills/moma-happywan-video/
 ├── SKILL.md
-├── config.json
+├── config.example.json       # 配置模板；复制为 config.json 后填写 api_key
 ├── references/prompt-guide.md
 └── scripts/happywan.py
 skills/moma-qwen-image/
 ├── SKILL.md
-├── config.json
+├── config.example.json       # 配置模板；复制为 config.json 后填写 api_key
 ├── references/prompt-guide.md
 └── scripts/qwen_image.py
 
