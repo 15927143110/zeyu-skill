@@ -147,9 +147,13 @@ def safe_name(value):
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))
 
 
-def load_config(path):
+def load_config(path, allow_missing=False):
     config_path = Path(path).expanduser()
+    if config_path.exists() and not config_path.is_file():
+        raise QwenImageError(f"配置路径不是文件：{config_path}")
     if not config_path.is_file():
+        if allow_missing:
+            return None
         raise QwenImageError(f"找不到配置文件：{config_path}（若尚无配置，请先复制 skill 目录下的 config.example.json 为 config.json 并填写 api_key）")
     try:
         text = config_path.read_text(encoding="utf-8-sig")
@@ -398,13 +402,72 @@ def read_prompt(args, warnings):
     return text
 
 
+_MIME_TOKEN = r"[A-Za-z0-9!#$%&'*+\-.^_`|~{}]+"
+DATA_URI_MEDIA_TYPE_RE = re.compile(rf"image/{_MIME_TOKEN}", re.IGNORECASE)
+DATA_URI_PARAM_RE = re.compile(
+    rf"{_MIME_TOKEN}=(?:{_MIME_TOKEN}|\"(?:[^\"\\]|\\.)*\")",
+    re.IGNORECASE,
+)
+
+
+def _partition_unquoted(text, separator):
+    in_quote = False
+    escaped = False
+    for index, ch in enumerate(text):
+        if escaped:
+            escaped = False
+        elif in_quote:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quote = False
+        elif ch == '"':
+            in_quote = True
+        elif ch == separator:
+            return text[:index], text[index + 1:]
+    if in_quote or escaped:
+        raise QwenImageError("data URI 的 MIME 参数引号未闭合")
+    return text, None
+
+
+def _split_unquoted(text, separator):
+    parts = []
+    rest = text
+    while True:
+        head, tail = _partition_unquoted(rest, separator)
+        parts.append(head)
+        if tail is None:
+            return parts
+        rest = tail
+
+
 def validate_data_uri(value):
-    header, sep, payload = value.partition(",")
-    if not sep or not payload.strip():
+    if value[:5].lower() != "data:":
+        raise QwenImageError(f"data URI 必须以 data: 开头，当前为 {value[:100]!r}")
+    header_body, payload = _partition_unquoted(value[5:], ",")
+    if payload is None:
         raise QwenImageError("data URI 缺少逗号或数据部分，格式应为 data:image/png;base64,...")
-    if not header.lower().startswith("data:image/"):
-        raise QwenImageError(f"data URI 必须是 image/* 类型，当前为 {header!r}")
-    return value
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in header_body):
+        raise QwenImageError(f"data URI 头部包含控制字符，当前为 {header_body!r}")
+    parts = _split_unquoted(header_body, ";")
+    media_type = parts[0]
+    if not DATA_URI_MEDIA_TYPE_RE.fullmatch(media_type):
+        raise QwenImageError(f"data URI 必须是 image/* 类型，当前为 {header_body!r}")
+    params = parts[1:]
+    if not params or params[-1].lower() != "base64":
+        raise QwenImageError("data URI 仅支持 base64 编码，格式应为 data:image/png;base64,...")
+    for raw_param in params[:-1]:
+        if not DATA_URI_PARAM_RE.fullmatch(raw_param):
+            raise QwenImageError(f"data URI 的 MIME 参数不合法：{raw_param!r}")
+    compact = "".join(payload.split())
+    if not compact:
+        raise QwenImageError("data URI 的 base64 数据为空")
+    try:
+        base64.b64decode(compact, validate=True)
+    except ValueError:
+        raise QwenImageError("data URI 的 base64 数据不合法")
+    normalized_header = ";".join([media_type.lower(), *params[:-1], "base64"])
+    return f"data:{normalized_header},{compact}"
 
 
 def image_to_data_uri(value):
@@ -459,7 +522,7 @@ def mask_body_for_display(payload):
         for item in message.get("content", []):
             url = item.get("image")
             if isinstance(url, str) and url.lower().startswith("data:"):
-                header, payload_text = url.split(",", 1)
+                header, payload_text = url.rsplit(",", 1)
                 item["image"] = f"{header},<base64 {len(payload_text)} 字符已省略>"
     return shown
 
@@ -823,8 +886,10 @@ def prevalidate_output(args, parameters, settings, dry_run=False):
             ensure_directory_possible(p, create=create)
         elif trailing:
             ensure_directory_possible(p, create=create)
-        elif p.suffix:
-            raise QwenImageError(f"生成多张图片（n={n}）时 --output 必须是目录，不能是文件：{p}")
+        elif p.suffix or "." in p.name:
+            raise QwenImageError(
+                f"生成多张图片（n={n}）时 --output 必须是目录，不能是文件：{p}（新目录若含点号请以 / 结尾）"
+            )
         elif p.exists():
             raise QwenImageError(f"--output 不是目录：{p}")
         else:
@@ -992,29 +1057,32 @@ def recover_downloads(args):
 def run(args):
     if args.from_result is not None:
         conflicts = []
-        for flag, value in (
-            ("--prompt", args.prompt),
-            ("--prompt-file", args.prompt_file),
-            ("--image", args.image),
+        for flag, present in (
+            ("--prompt", args.prompt is not None),
+            ("--prompt-file", args.prompt_file is not None),
+            ("--image", bool(args.image)),
             ("--dry-run", args.dry_run),
-            ("--output", args.output),
-            ("--model", args.model),
-            ("--size", args.size),
-            ("--n", args.n),
-            ("--negative-prompt", args.negative_prompt),
-            ("--prompt-extend", args.prompt_extend),
-            ("--watermark", args.watermark),
-            ("--seed", args.seed),
-            ("--timeout", args.timeout),
+            ("--allow-insecure-http", args.allow_insecure_http),
+            ("--output", args.output is not None),
+            ("--model", args.model is not None),
+            ("--size", args.size is not None),
+            ("--n", args.n is not None),
+            ("--negative-prompt", args.negative_prompt is not None),
+            ("--prompt-extend / --no-prompt-extend", args.prompt_extend is not None),
+            ("--watermark / --no-watermark", args.watermark is not None),
+            ("--seed", args.seed is not None),
+            ("--timeout", args.timeout is not None),
         ):
-            if value not in (None, False, []):
+            if present:
                 conflicts.append(flag)
         if conflicts:
             raise QwenImageError(
                 "--from-result 只用于重新下载已有图片，不能与这些参数同时使用：" + "、".join(conflicts)
             )
         return recover_downloads(args)
-    settings = resolve_settings(load_config(args.config))
+    config = load_config(args.config, allow_missing=args.dry_run)
+    missing_config = config is None
+    settings = resolve_settings(config or {})
     model = validate_model(args.model if args.model is not None else settings["model"])
     timeout = resolve_timeout(settings, args.timeout)
     if not args.dry_run and settings.get("insecure_http") and not args.allow_insecure_http:
@@ -1025,6 +1093,13 @@ def run(args):
     if not args.dry_run:
         require_api_key(settings)
     warnings = list(settings.get("warnings", []))
+    if missing_config:
+        warning = (
+            f"未找到配置文件：{Path(args.config).expanduser()}（--dry-run 使用内置默认参数预览；"
+            "正式提交前请先复制 skill 目录下的 config.example.json 为 config.json 并填写 api_key）"
+        )
+        log(warning)
+        warnings.insert(0, warning)
     payload = build_payload(model, args, settings["defaults"], warnings)
     prevalidate_output(args, payload["parameters"], settings, dry_run=args.dry_run)
 
@@ -1059,7 +1134,7 @@ def build_parser():
     )
     parser.add_argument("--prompt", help="提示词（与 --prompt-file 二选一）")
     parser.add_argument("--prompt-file", help="提示词 Markdown 文件路径（UTF-8）")
-    parser.add_argument("--image", action="append", default=[], help="参考/待编辑图片（可重复，最多 3 张）：本地路径、http(s) URL 或 data: URI")
+    parser.add_argument("--image", action="append", default=[], help="参考/待编辑图片（可重复，最多 3 张）：本地路径、http(s) URL 或 base64 data URI（data:image/...;base64,...）")
     parser.add_argument("--size", help="输出尺寸 宽*高，例如 1024x1024（shell 中建议用 x 或给 * 加引号）；传 auto 由模型自动选择")
     parser.add_argument("--n", type=int, help="生成张数 1–6（默认 1）")
     parser.add_argument("--negative-prompt", help="反向提示词（≤500 字符）")
@@ -1069,12 +1144,12 @@ def build_parser():
     parser.add_argument("--no-watermark", dest="watermark", action="store_false", help="不添加水印")
     parser.add_argument("--seed", type=int, help="随机数种子 0–2147483647")
     parser.add_argument("--model", help="qwen/qwen-image-3.0 或 qwen/qwen-image-3.0-pro（默认取 config.json）")
-    parser.add_argument("--output", help="单张：.png 文件、无后缀文件名或目录；多张：目录（无后缀的新路径自动创建）；默认 <output_dir>/qwen-image-<request_id>.png")
+    parser.add_argument("--output", help="单张：.png 文件、无后缀文件名或目录；多张：必须是目录（已存在、以 / 或 \\ 结尾，或无后缀且不含点号的新路径自动创建），任何文件路径（包括 .png）都会报错；默认 <output_dir>/qwen-image-<request_id>.png")
     parser.add_argument("--timeout", type=float, help="生成请求超时秒数（默认取 config.json；图片下载固定 120 秒）")
     parser.add_argument("--dry-run", action="store_true", help="只打印将发送的请求体与费用估算，不提交")
     parser.add_argument("--allow-insecure-http", action="store_true", help="允许向非本机 http:// 地址提交（会明文传输 API Key，仅本地调试）")
     parser.add_argument("--from-result", dest="from_result", help="从先前生成成功/下载失败的结果 JSON 按 output_paths 重新下载 image_urls；不调用生成接口、不收费")
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="配置文件路径（默认 skill 目录的 config.json）")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="配置文件路径（默认 skill 目录的 config.json；--from-result 不读取配置）")
     return parser
 
 

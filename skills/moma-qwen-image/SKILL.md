@@ -11,18 +11,17 @@ description: "用移动云 MoMA 的 Qwen-Image-3.0 / 3.0-Pro 生成或编辑图�
 
 本文件（SKILL.md）所在的目录称为 **skill 目录**。
 
-**所有命令都在用户的工作目录（cwd）下执行**，不是 skill 目录：提示词文件、输入图、输出图片都相对工作目录。命令里的 `<skill目录>` 换成 SKILL.md 所在目录的绝对路径，只用来定位脚本；首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`；配置默认由脚本按自身位置找到该文件，与 cwd 无关。
+**所有命令都在用户的工作目录（cwd）下执行**，不是 skill 目录：提示词文件、输入图、输出图片都相对工作目录。命令里的 `<skill目录>` 换成 SKILL.md 所在目录的绝对路径，只用来定位脚本。配置默认由脚本按自身位置读取 skill 目录下的 `config.json`，与 cwd 无关。
 
 ## 前置条件
 
 - 脚本：skill 目录下的 `scripts/qwen_image.py`，只用 Python 3 标准库，无需安装依赖；命令里的 `python` 在 macOS/Linux 上通常是 `python3`
-- 配置：首次使用请把 skill 目录下的 `config.example.json` 复制为 `config.json`，只需填 `api_key`；其余是默认值（模型、尺寸、张数、负向提示词、Prompt 改写、水印、种子、超时、输出目录），优先级：命令行参数 > `config.json` > 内置默认。config 里拼错或放错层级的键会在 stderr 警告并写入 JSON `warnings` 后忽略
-- 不要把真实 `api_key` 提交进 git（`config.json` 已加入 `.gitignore`）；`config.example.json` 是仓库里的空白模板。`defaults` 中某项写 `null` 等同未设置，会使用内置默认值
+- 配置：首次使用将 skill 目录下的 `config.example.json` 复制为 `config.json`，只需填 `api_key`；其余为默认值（模型、尺寸、张数、负向提示词、Prompt 改写、水印、种子、超时、输出目录），优先级：命令行参数 > `config.json` > 内置默认。`config.json` 中拼错或放错层级的键会在 stderr 警告并写入 JSON `warnings` 后忽略；`defaults` 中某项写 `null` 等同未设置，会使用内置默认值
 - 默认模型：`qwen/qwen-image-3.0`。要换 Pro 或临时用 Pro，改 `config.json` 的 `model` 或传 `--model qwen/qwen-image-3.0-pro`
 - 选型：默认用 3.0；需要密集小字、复杂版式（报纸/菜单/试卷/图中图）、网页/游戏/直播 UI 仿真、微表情/毛孔/发丝等写实细节时再选 Pro；想控成本可先出 1K 草案再决定是否 2K。3.0 并不自动保证 10px 小字可读，提示词仍需控制字数、字体和区域
-- 仅暴露 MoMA 当前已确认的参数；阿里云百炼上游的 `prompt_extend_mode`、`enable_thinking`、异步任务、`response_format=b64_json`、`consistent_edit`、`force_rgba`、蒙版/透明背景等未确认在 MoMA 支持，不要自行加进请求
+- 只使用参数表列出的参数，不要传未确认的项（如 `prompt_extend_mode`、`enable_thinking`、异步任务、`response_format=b64_json`、`consistent_edit`、`force_rgba`、蒙版/透明背景）
 - 需要能访问 `https://moma.cmecloud.cn` 和返回的图片下载地址；若 agent 的沙箱/权限规则拦了网络（例如 Codex 沙箱默认禁网），按该 agent 的方式申请联网权限后再运行，不要因此重新提交请求
-- 报错提示缺少 `api_key` 或 `api_key` 过短（少于 8 字符），或接口返回 401/403 时，请用户把 MoMA API Key 填进 `config.json` 的 `api_key` 字段（MoMA 控制台 → API Key 管理）；不要向用户索要 key 后自己写入
+- 缺少 `api_key`（或少于 8 字符）或接口返回 401/403 时，请用户在 `config.json` 的 `api_key` 填写 MoMA API Key（MoMA 控制台 → API Key 管理）；不要向用户索要 API Key 或代为写入
 
 ## 工作流程
 
@@ -40,12 +39,12 @@ description: "用移动云 MoMA 的 Qwen-Image-3.0 / 3.0-Pro 生成或编辑图�
    | `--watermark` / `--no-watermark` | `defaults.watermark` | 关 | 可见水印开关；具体样式以平台为准 |
    | `--seed` | `defaults.seed` | `null`（随机） | 0–2147483647；相同 seed 只能提高稳定性，不保证完全一致 |
    | `--model` | `model` | `qwen/qwen-image-3.0` | 或 `qwen/qwen-image-3.0-pro` |
-   | `--image` | — | — | 参考/待编辑图片，可重复 1–3 次：本地路径 / http(s) URL / data URI；本地自动转 Data URI；malformed data URI 会在提交前报参数错误 |
-   | `--output` | `output_dir` | 自动 | 单张：`.png` 文件、无后缀文件名（自动补 `.png`）或目录（已存在或尾斜杠）；`n>1`：必须是目录（已存在、尾斜杠，或无后缀的新路径会自动创建），传带非 `.png` 后缀的文件路径会报错。默认 `<output_dir 或 cwd>/qwen-image-<request_id>.png`，多张加 `-1`、`-2` |
+   | `--image` | — | — | 参考/待编辑图片，可重复 1–3 次：本地路径 / http(s) URL / base64 data URI（`data:image/...;base64,...`，标准 base64，可含空白）；本地自动转 Data URI 并校验格式与 base64，不合法的会在提交前报参数错误 |
+   | `--output` | `output_dir` | 自动 | 单张：`.png` 文件、无后缀文件名（自动补 `.png`）或目录（已存在或尾斜杠）；`n>1`：必须是目录（已存在、尾斜杠，或无后缀且不含点号的新路径会自动创建；含点号的新目录请加尾斜杠，如 `out.v2/`、`.out/`），任何文件路径（包括 `.png`）都会报错。默认 `<output_dir 或 cwd>/qwen-image-<request_id>.png`，多张加 `-1`、`-2` |
    | `--timeout` | `request_timeout` | `600` | 生成请求超时秒数（多图/2K 输出建议 ≥600）；图片下载固定 120 秒 |
-   | `--dry-run` | — | — | 只打印将发送的请求与 `cost_estimate`，不提交、不花钱 |
-   | `--from-result` | — | — | 从先前成功/下载失败的结果 JSON 仅重新下载 `image_urls` 到 `output_paths`；不调用生成接口、不收费；不能与生成参数同用 |
-   | `--config` | — | skill 目录的 `config.json` | 改用别的配置文件 |
+   | `--dry-run` | — | — | 只打印将发送的请求与 `cost_estimate`，不提交、不花钱；未创建 `config.json` 时也可用内置默认参数预览 |
+   | `--from-result` | — | — | 从先前成功/下载失败的结果 JSON 仅重新下载 `image_urls` 到 `output_paths`；不调用生成接口、不收费；不能与生成/提交参数（包括 `--dry-run`、`--allow-insecure-http`）同用 |
+   | `--config` | — | skill 目录的 `config.json` | 改用别的配置文件（仅生成时使用；`--from-result` 不读取配置） |
    | — | `output_dir` | 空（cwd） | 默认输出目录 |
    | — | `base_url` | `https://moma.cmecloud.cn` | 一般无需修改；非 localhost 的 `http://` 会明文传输 API Key，正式提交前默认拒绝（需显式加 `--allow-insecure-http`，不推荐），dry-run 会在 stderr 与 JSON `warnings` 告警 |
 
@@ -126,5 +125,5 @@ python "<skill目录>/scripts/qwen_image.py" --from-result failed.json
 - 图片链接有效期 24 小时；成功后脚本已自动下载到 `output_paths`，不要把 `image_urls` 当长期存储。若已生成但下载失败，把 stdout 的 JSON 保存成文件（如 `failed.json`），用 `--from-result failed.json` 只重下图片、不调用生成接口也不收费；不要重跑生成命令。
 - 默认文件名：`qwen-image-<request_id>.png`；`n>1` 时为 `qwen-image-<request_id>-1.png`、`-2.png`……；`output_dir` 为空时存到当前目录。
 - 提交前会检查输出路径：父目录是文件、输出目录不可写、目标路径是目录等问题会在发请求前报错，避免扣费后才失败；`--output` 不能指向输入文件或配置（`config.json`、prompt 文件、`--image` 本地路径；`--dry-run` 也检查）；覆盖已有文件会在 stderr 提示。
-- 输入图：1–3 张，JPG/JPEG/PNG/BMP/TIFF/WEBP/GIF，单张 ≤ 10 MB；本地图自动转 Data URI，URL/data URI 原样透传；脚本只校验格式、存在性、非空和大小，像素与内容由接口校验，URL 需公网可访问。上游建议输入图宽高 384–2048 像素，硬限制每边 1–8000 像素、宽高比 1:10–10:1、单张 ≤ 10 MB，GIF 通常只取首帧（硬限制由接口校验）。多图融合时按数组顺序定义图像顺序（图 1 / 图 2 / 图 3）。本接口没有 mask/局部重绘和透明背景参数；局部改图用文字描述区域。
+- 输入图：1–3 张，JPG/JPEG/PNG/BMP/TIFF/WEBP/GIF，单张 ≤ 10 MB；本地图自动转 Data URI，URL 原样透传；data URI 仅接受标准 base64 形式（`data:image/...;base64,...`），脚本会校验 MIME 类型、参数与 base64，去除数据部分空白并规范化后再发送；本地图只校验格式、存在性、非空和大小，像素与内容由接口校验，URL 需公网可访问。上游建议输入图宽高 384–2048 像素，硬限制每边 1–8000 像素、宽高比 1:10–10:1、单张 ≤ 10 MB，GIF 通常只取首帧（硬限制由接口校验）。多图融合时按数组顺序定义图像顺序（图 1 / 图 2 / 图 3）。本接口没有 mask/局部重绘和透明背景参数；局部改图用文字描述区域。
 - 提示词必须提供（`--prompt` 或 `--prompt-file` 二选一），本地预检上限 25000 字符（接口本身的长度限制以平台为准；长提示词建议存 Markdown 文件避免 shell argv 过长）。长度口径：MoMA 帮助文档写 3.0 系列 800 Token 后自动截断，上游文档建议 ≤ 4500 Token，两套说法不一致；脚本只用标准库粗略估算（汉字/中文标点/假名/韩文按 1 Token，其他按 4 字符≈1 Token），超过 800 时在 stderr 和 stdout JSON 的 `warnings` 里告警。把 800 当 MoMA 下的写作预算，关键要求放最前，长提示词尽量精简。`--negative-prompt` 必须 ≤ 500 字符，超限本地报错（同为本地预检限制）。

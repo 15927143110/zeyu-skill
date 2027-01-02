@@ -37,7 +37,7 @@ description: "用移动云 MoMA AICC 系列的豆包 Seedance 视频模型（See
     3. 续查 / 查询不会生成新密钥，必须用创建任务时的同一份私钥（任务记录会保存密钥路径，可用 `--public-key-path` / `--private-key-path` 覆盖）；提交前脚本会校验密钥对（RSA 4096、公私钥匹配、OAEP 探针），不通过拒绝提交
     4. SDK 日志已重定向到 stderr（stdout 仍只有一个 JSON）；SDK 会在当前目录创建 `aicc_log/aicc.log`；`request_timeout` / `--timeout` 会设置到 SDK 请求上（SDK 初始化时的模型映射查询固定 5/10 秒，不受控）
 - 需要能访问 `base_url` 和返回的视频下载地址；若所在 agent 的沙箱/权限规则拦了网络（例如 Codex 沙箱默认禁网），按该 agent 的方式申请联网权限后再运行，不要因此重新提交任务
-- 报错提示缺少 `api_key`，或接口返回 401/403 时，请用户把 MoMA API Key 填进 `config.json` 的 `api_key` 字段（MoMA 控制台 → API Key 管理）；403 也可能是未订购模型资费包或资费包已过期；不要向用户索要 key 后自己写入
+- 缺少 `api_key` 或接口返回 401/403 时，请用户在 `config.json` 的 `api_key` 填写 MoMA API Key（MoMA 控制台 → API Key 管理）；403 也可能是未订购模型资费包或资费包已过期；不要向用户索要 API Key 或代为写入
 
 ## 工作流程
 
