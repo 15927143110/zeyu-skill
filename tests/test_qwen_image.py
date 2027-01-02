@@ -292,6 +292,95 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertEqual(data["cost_estimate"]["cny"], 0.18)
         self.assertIs(data["cost_estimate"]["is_upper_bound"], True)
 
+    def test_dry_run_without_config_uses_defaults(self):
+        self.config.unlink()
+        rc, data, stderr = self.run_cli("--dry-run", "--prompt", "x")
+        self.assertEqual(rc, 0, data)
+        self.assertIs(data["dry_run"], True)
+        self.assertEqual(data["request"]["url"], "https://moma.cmecloud.cn" + GENERATE_PATH)
+        self.assertEqual(data["request"]["headers"]["Authorization"], "Bearer <未配置 api_key>")
+        self.assertEqual(data["request"]["body"]["model"], "qwen/qwen-image-3.0")
+        self.assertEqual(data["request"]["body"]["parameters"], {
+            "n": 1,
+            "prompt_extend": True,
+            "watermark": False,
+        })
+        self.assertEqual(data["cost_estimate"]["output_count"], 1)
+        self.assertEqual(data["cost_estimate"]["cny"], 0.18)
+        self.assertTrue(any("未找到配置文件" in item for item in data["warnings"]))
+        self.assertIn("未找到配置文件", stderr)
+        self.assertEqual(self.server.state.generate_calls, 0)
+        self.assert_cli_error(("--prompt", "x"), "找不到配置文件")
+
+        self.config.write_text("{bad", encoding="utf-8")
+        self.assert_cli_error(("--dry-run", "--prompt", "x"), "不是合法 JSON")
+        self.config.unlink()
+        self.config.mkdir()
+        self.assert_cli_error(("--dry-run", "--prompt", "x"), "配置路径不是文件")
+
+    def test_data_uri_validation(self):
+        spec = importlib.util.spec_from_file_location("qwen_image", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        valid = [
+            ("data:image/png;base64,AAAA", "data:image/png;base64,AAAA"),
+            ("data:image/png;base64,AAA=", "data:image/png;base64,AAA="),
+            ("data:image/png;base64,AA==", "data:image/png;base64,AA=="),
+            ("data:IMAGE/PNG;BASE64,AAAA", "data:image/png;base64,AAAA"),
+            ("data:image/jpeg;charset=utf-8;base64,AAAA", "data:image/jpeg;charset=utf-8;base64,AAAA"),
+            ("data:image/png;base64, A A A A ", "data:image/png;base64,AAAA"),
+            ('data:image/png;name="a;b";base64,AAAA', 'data:image/png;name="a;b";base64,AAAA'),
+            ('data:image/png;name="a,b";base64,AAAA', 'data:image/png;name="a,b";base64,AAAA'),
+            ('data:image/png;name="a b";base64,AAAA', 'data:image/png;name="a b";base64,AAAA'),
+            ("data:image/png;name=foo'bar;base64,AAAA", "data:image/png;name=foo'bar;base64,AAAA"),
+            ("data:image/png;name=foo*bar;base64,AAAA", "data:image/png;name=foo*bar;base64,AAAA"),
+            ("data:image/png;name=foo~bar;base64,AAAA", "data:image/png;name=foo~bar;base64,AAAA"),
+            ("data:image/png;name=foo%bar;base64,AAAA", "data:image/png;name=foo%bar;base64,AAAA"),
+            ("data:image/png;name=foo{bar};base64,AAAA", "data:image/png;name=foo{bar};base64,AAAA"),
+            ("data:image/vnd.test{1};base64,AAAA", "data:image/vnd.test{1};base64,AAAA"),
+        ]
+        for uri, expected in valid:
+            with self.subTest(uri=uri):
+                self.assertEqual(module.validate_data_uri(uri), expected)
+
+        invalid = [
+            ("data:image/png;base64", "缺少逗号"),
+            ("data:image/png;base64,", "数据为空"),
+            ("data:image/png;base64,not base64!", "base64"),
+            ("data:image/png;base64,====", "base64"),
+            ("data:image/png;base64,AAA", "base64"),
+            ("data:image//png;base64,AAAA", "image/*"),
+            ("data:image/png extra;base64,AAAA", "image/*"),
+            ("data:image/;base64,AAAA", "image/*"),
+            ("data:text/plain,abc", "image/*"),
+            ("data:text/plain;base64,AAAA", "image/*"),
+            ("data:image/png;base64x,AAAA", "base64"),
+            ("data:image/png;base64=false,AAAA", "base64"),
+            ("data:image/png;foo=base64,hello", "base64"),
+            ("data:image/png,%ZZ", "base64"),
+            ("data:image/png;base64;foo=bar,AAAA", "base64"),
+            ("data:image/png;base64,AAAA extra!", "base64"),
+            ("data:image/png;charset;base64,AAAA", "参数"),
+            ("data:image/png;=utf-8;base64,AAAA", "参数"),
+            ("data:image/png\n;base64,AAAA", "控制字符"),
+            ("data:image/png;charset=utf-8\n;base64,AAAA", "控制字符"),
+            ('data:image/png;name="x\ny";base64,AAAA', "控制字符"),
+            ('data:image/png;name="x\ry";base64,AAAA', "控制字符"),
+            ('data:image/png;name="unterminated;base64,AAAA', "引号未闭合"),
+        ]
+        for uri, needle in invalid:
+            with self.subTest(uri=uri):
+                with self.assertRaises(module.QwenImageError) as raised:
+                    module.validate_data_uri(uri)
+                self.assertIn(needle, str(raised.exception))
+
+        self.server.state.reset()
+        rc, data, _ = self.run_cli("--prompt", "x", "--image", "data:image/png;base64, A A A A ")
+        self.assertEqual(rc, 0, data)
+        content = self.server.state.last_body["input"]["messages"][0]["content"]
+        self.assertEqual(content[0]["image"], "data:image/png;base64,AAAA")
+
     def test_cost_estimate_fixed_pro_and_auto(self):
         rc, data, _ = self.run_cli(
             "--dry-run", "--prompt", "x", "--size", "1024x1024", "--n", "2", "--image", str(self.image)
@@ -427,6 +516,9 @@ class QwenImageCliTest(unittest.TestCase):
             (("--dry-run", "--prompt", "x", "--image", "ftp://example.com/a.png"), "只支持本地路径"),
             (("--dry-run", "--prompt", "x", "--image", "file:///C:/a.png"), "只支持本地路径"),
             (("--dry-run", "--prompt", "x", "--image", "data:image/png;base64"), "data URI"),
+            (("--dry-run", "--prompt", "x", "--image", "data:image/png;base64,not base64!"), "base64"),
+            (("--dry-run", "--prompt", "x", "--image", "data:image/png;base64,===="), "base64"),
+            (("--dry-run", "--prompt", "x", "--image", "data:image/;base64,AAAA"), "image/*"),
             (("--dry-run", "--prompt", "x", "--image", "data:text/plain,abc"), "image/*"),
             (("--dry-run", "--prompt", "x", "--timeout", "0"), "timeout"),
             (("--dry-run", "--prompt", "x", "--timeout", "nan"), "timeout"),
@@ -754,6 +846,37 @@ class QwenImageCliTest(unittest.TestCase):
             str((folder / "qwen-image-req-123-2.png").resolve()),
         ])
 
+        self.server.state.reset()
+        dotted = self.dir / "out.v2"
+        rc, data, _ = self.run_cli("--prompt", "x", "--n", "2", "--output", str(dotted) + "/")
+        self.assertEqual(rc, 0, data)
+        self.assertTrue(dotted.is_dir())
+        self.assertEqual(data["output_paths"], [
+            str((dotted / "qwen-image-req-123-1.png").resolve()),
+            str((dotted / "qwen-image-req-123-2.png").resolve()),
+        ])
+        self.assert_cli_error(
+            ("--dry-run", "--prompt", "x", "--n", "2", "--output", str(self.dir / "out.v3")),
+            "必须是目录",
+        )
+
+        existing_dotted = self.dir / "existing.v2"
+        existing_dotted.mkdir()
+        rc, data, _ = self.run_cli(
+            "--dry-run", "--prompt", "x", "--n", "2", "--output", str(existing_dotted)
+        )
+        self.assertEqual(rc, 0, data)
+        for bad in (".out", "out.", "out.."):
+            with self.subTest(output=bad):
+                self.assert_cli_error(
+                    ("--dry-run", "--prompt", "x", "--n", "2", "--output", str(self.dir / bad)),
+                    "必须是目录",
+                )
+        self.assert_cli_error(
+            ("--dry-run", "--prompt", "x", "--output", str(self.dir / "single.v2")),
+            "PNG",
+        )
+
     def test_output_overwrite_warning(self):
         target = self.dir / "existing.png"
         target.write_bytes(b"old")
@@ -841,6 +964,45 @@ class QwenImageCliTest(unittest.TestCase):
         for path in recovered["output_paths"]:
             self.assertEqual(Path(path).read_bytes(), PNG_BYTES)
 
+    def test_from_result_rejects_explicit_generation_flags(self):
+        result_file = self.dir / "missing.json"
+        for extra, needle in (
+            (("--prompt", ""), "--prompt"),
+            (("--prompt-file", str(self.prompt_md)), "--prompt-file"),
+            (("--image", str(self.image)), "--image"),
+            (("--dry-run",), "--dry-run"),
+            (("--allow-insecure-http",), "--allow-insecure-http"),
+            (("--output", ""), "--output"),
+            (("--model", "qwen/qwen-image-3.0"), "--model"),
+            (("--size", "auto"), "--size"),
+            (("--n", "1"), "--n"),
+            (("--negative-prompt", ""), "--negative-prompt"),
+            (("--prompt-extend",), "--prompt-extend"),
+            (("--no-prompt-extend",), "--no-prompt-extend"),
+            (("--watermark",), "--watermark"),
+            (("--no-watermark",), "--no-watermark"),
+            (("--seed", "0"), "--seed"),
+            (("--seed", "42"), "--seed"),
+            (("--timeout", "30"), "--timeout"),
+        ):
+            with self.subTest(extra=extra):
+                data = self.assert_cli_error(("--from-result", str(result_file), *extra), needle)
+                self.assertIn("--from-result", data["error"])
+        data = self.assert_cli_error(("--from-result", str(result_file)), "找不到结果文件")
+        self.assertNotIn("--from-result", data["error"])
+        bad_config = self.dir / "bad-config.json"
+        bad_config.write_text("{bad", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--from-result", str(result_file), "--config", str(bad_config)],
+            cwd=str(self.dir),
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 1)
+        data = json.loads(proc.stdout.decode("utf-8", errors="replace"))
+        self.assertIn("找不到结果文件", data["error"])
+        self.assertNotIn("JSON", data["error"])
+
     def test_more_images_than_requested_warns(self):
         self.server.state.mode = "more_images"
         rc, data, _ = self.run_cli("--prompt", "x")
@@ -886,10 +1048,15 @@ class QwenImageCliTest(unittest.TestCase):
         self.assertEqual(name, "qwen-image-" + "a" * 64 + ".png")
 
     def test_masked_data_uri_reports_payload_length(self):
-        rc, data, _ = self.run_cli("--dry-run", "--prompt", "x", "--image", "data:image/png;base64,AAAA")
-        self.assertEqual(rc, 0)
-        url = data["request"]["body"]["input"]["messages"][0]["content"][0]["image"]
-        self.assertEqual(url, "data:image/png;base64,<base64 4 字符已省略>")
+        for uri, expected in (
+            ("data:image/png;base64,AAAA", "data:image/png;base64,<base64 4 字符已省略>"),
+            ('data:image/png;name="a,b";base64,AAAA', 'data:image/png;name="a,b";base64,<base64 4 字符已省略>'),
+        ):
+            with self.subTest(uri=uri):
+                rc, data, _ = self.run_cli("--dry-run", "--prompt", "x", "--image", uri)
+                self.assertEqual(rc, 0)
+                url = data["request"]["body"]["input"]["messages"][0]["content"][0]["image"]
+                self.assertEqual(url, expected)
 
     def test_download_redirect_handler_policy(self):
         spec = importlib.util.spec_from_file_location("qwen_image", SCRIPT)
